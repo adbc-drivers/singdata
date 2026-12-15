@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import functools
+import os
 import re
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class ClickZettaQuirks(model.DriverQuirks):
         statement_rows_affected=False,
         current_catalog=model.FromEnv("CLICKZETTA_WORKSPACE"),
         current_schema=model.FromEnv("CLICKZETTA_SCHEMA"),
-        supported_xdbc_fields=[],
+        supported_xdbc_fields=["xdbc_nullable", "xdbc_is_nullable"],
     )
     setup = model.DriverSetup(
         database={
@@ -98,4 +99,28 @@ def get_quirks(version: str) -> ClickZettaQuirks:
     quirks = ClickZettaQuirks()
     if version != quirks.short_version and version != "latest":
         raise ValueError(f"Unsupported SingData version: {version}")
+    secondary_schema = os.environ.get("CLICKZETTA_SECONDARY_SCHEMA")
+    secondary_catalog = os.environ.get("CLICKZETTA_SECONDARY_CATALOG")
+    secondary_catalog_schema = os.environ.get("CLICKZETTA_SECONDARY_CATALOG_SCHEMA")
+    primary_schema = os.environ.get("CLICKZETTA_SCHEMA", "public")
+    primary_catalog = os.environ.get("CLICKZETTA_WORKSPACE", "")
+    if secondary_schema and secondary_schema.casefold() == primary_schema.casefold():
+        raise ValueError(
+            "CLICKZETTA_SECONDARY_SCHEMA must differ from CLICKZETTA_SCHEMA"
+        )
+    if secondary_catalog and secondary_catalog.casefold() == primary_catalog.casefold():
+        raise ValueError(
+            "CLICKZETTA_SECONDARY_CATALOG must differ from CLICKZETTA_WORKSPACE"
+        )
+    if bool(secondary_catalog) != bool(secondary_catalog_schema):
+        raise ValueError(
+            "Set both CLICKZETTA_SECONDARY_CATALOG and CLICKZETTA_SECONDARY_CATALOG_SCHEMA"
+        )
+    quirks.features = quirks.features.with_values(
+        statement_bulk_ingest_schema=bool(secondary_schema),
+        statement_bulk_ingest_catalog=bool(secondary_catalog),
+        secondary_schema=secondary_schema,
+        secondary_catalog=secondary_catalog,
+        secondary_catalog_schema=secondary_catalog_schema,
+    )
     return quirks

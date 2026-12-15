@@ -28,6 +28,24 @@
    export CLICKZETTA_SCHEMA=""
    ```
 
+   To validate ingestion into a different schema or catalog, optionally set:
+
+   ```shell
+   export CLICKZETTA_SECONDARY_SCHEMA=""
+   export CLICKZETTA_SECONDARY_CATALOG=""
+   export CLICKZETTA_SECONDARY_CATALOG_SCHEMA=""
+   ```
+
+   Use a distinct existing schema in the primary workspace for schema tests.
+   For catalog tests, set both the second workspace and an existing schema in
+   it. If the workspace is new, create the schema explicitly; do not assume
+   `public` exists. Use dedicated test schemas: the validation suite creates,
+   replaces, and drops tables and needs write access in each configured namespace.
+
+   In GitHub Actions, set the same optional values as secrets in the
+   `ClickZetta CI` environment. Without them, the corresponding namespace tests
+   are skipped and the generated support table does not mark them as supported.
+
 2. Build the shared library and run the tests from the `go` directory:
 
    ```shell

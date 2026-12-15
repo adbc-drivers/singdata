@@ -31,3 +31,6 @@ CLICKZETTA_USERNAME = { secret = "CLICKZETTA_USERNAME", contexts = ["test", "val
 CLICKZETTA_PASSWORD = { secret = "CLICKZETTA_PASSWORD", contexts = ["test", "validate"] }
 CLICKZETTA_SCHEMA = { secret = "CLICKZETTA_SCHEMA", contexts = ["test", "validate"] }
 CLICKZETTA_PAT = { secret = "CLICKZETTA_PAT", contexts = ["test", "validate"] }
+CLICKZETTA_SECONDARY_SCHEMA = { secret = "CLICKZETTA_SECONDARY_SCHEMA", contexts = ["validate"] }
+CLICKZETTA_SECONDARY_CATALOG = { secret = "CLICKZETTA_SECONDARY_CATALOG", contexts = ["validate"] }
+CLICKZETTA_SECONDARY_CATALOG_SCHEMA = { secret = "CLICKZETTA_SECONDARY_CATALOG_SCHEMA", contexts = ["validate"] }
