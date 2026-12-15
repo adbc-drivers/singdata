@@ -158,6 +158,44 @@ func TestAppendDescribedColumnsToleratesNonStringComment(t *testing.T) {
 	}
 }
 
+func TestAppendDescribedColumnsReportsNullability(t *testing.T) {
+	allocator := memory.NewCheckedAllocator(memory.DefaultAllocator)
+	defer allocator.AssertSize(t, 0)
+
+	schema := arrow.NewSchema([]arrow.Field{
+		{Name: "column_name", Type: arrow.BinaryTypes.String},
+		{Name: "data_type", Type: arrow.BinaryTypes.String, Nullable: true},
+	}, nil)
+	builder := array.NewRecordBuilder(allocator, schema)
+	defer builder.Release()
+	builder.Field(0).(*array.StringBuilder).AppendValues([]string{"optional", "required", "unknown"}, nil)
+	builder.Field(1).(*array.StringBuilder).AppendValues([]string{"INT", "  DECIMAL(10,2) NOT NULL  ", ""}, []bool{true, true, false})
+	record := builder.NewRecordBatch()
+	defer record.Release()
+
+	var ordinal int32
+	columns, err := appendDescribedColumns(nil, record, map[string]struct{}{}, &ordinal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) != 3 {
+		t.Fatalf("got %d columns, want 3", len(columns))
+	}
+	for index, expected := range []struct {
+		code int16
+		text string
+	}{{1, "YES"}, {0, "NO"}} {
+		column := columns[index]
+		if column.XdbcNullable == nil || *column.XdbcNullable != expected.code ||
+			column.XdbcIsNullable == nil || *column.XdbcIsNullable != expected.text {
+			t.Errorf("unexpected nullability for column %q, want %d / %s", column.ColumnName, expected.code, expected.text)
+		}
+	}
+	if columns[2].XdbcNullable != nil || columns[2].XdbcIsNullable != nil {
+		t.Error("column with unknown type must not report a nullability value")
+	}
+}
+
 func TestClosedConnectionOperationsReturnErrors(t *testing.T) {
 	connection := &connectionImpl{}
 

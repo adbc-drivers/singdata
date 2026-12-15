@@ -144,7 +144,8 @@ func (c *connectionImpl) GetTablesForDBSchema(ctx context.Context, catalog strin
 	tables = filterTablesByType(tables, tableTypeFilter)
 	if includeColumns {
 		for index := range tables {
-			columns, err := c.getColumns(ctx, schema, tables[index].TableName, columnFilter)
+			table := qualifiedTableName("", schema, tables[index].TableName)
+			columns, err := c.getColumns(ctx, table, columnFilter)
 			if err != nil {
 				return nil, err
 			}
@@ -189,18 +190,20 @@ func (c *connectionImpl) GetTableSchema(ctx context.Context, catalog *string, db
 	if c.conn == nil {
 		return nil, adbc.Error{Code: adbc.StatusInvalidState, Msg: "connection is nil"}
 	}
-	if catalog != nil && *catalog != "" && *catalog != c.conn.GetCatalog() {
-		return nil, adbc.Error{Code: adbc.StatusNotFound, Msg: "catalog not found: " + *catalog}
-	}
 	if tableName == "" {
 		return nil, adbc.Error{Code: adbc.StatusInvalidArgument, Msg: "table name is required"}
+	}
+	targetCatalog := ""
+	if catalog != nil && *catalog != c.conn.GetCatalog() {
+		targetCatalog = *catalog
 	}
 	schema := c.conn.GetSchema()
 	if dbSchema != nil && *dbSchema != "" {
 		schema = *dbSchema
 	}
 
-	columns, err := c.getColumns(ctx, schema, tableName, nil)
+	table := qualifiedTableName(targetCatalog, schema, tableName)
+	columns, err := c.getColumns(ctx, table, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -223,20 +226,21 @@ func (c *connectionImpl) GetTableSchema(ctx context.Context, catalog *string, db
 // arrowTypeFromClickZetta maps a DESC TABLE type string such as "decimal(10,2)"
 // or "bigint not null" to the Arrow type SELECT * yields for that column.
 func arrowTypeFromClickZetta(column, typeName string) (arrow.DataType, bool, error) {
-	text := strings.ToLower(strings.TrimSpace(typeName))
+	text, nullable := splitColumnNullability(typeName)
 	if text == "" {
 		return nil, false, adbc.Error{Code: adbc.StatusInternal, Msg: fmt.Sprintf("column %q has no type reported by DESC TABLE", column)}
-	}
-	nullable := true
-	if rest, ok := strings.CutSuffix(text, " not null"); ok {
-		nullable = false
-		text = strings.TrimSpace(rest)
 	}
 	dataType, err := parseClickZettaType(text)
 	if err != nil {
 		return nil, false, adbc.Error{Code: adbc.StatusNotImplemented, Msg: fmt.Sprintf("column %q: %v", column, err)}
 	}
 	return dataType, nullable, nil
+}
+
+func splitColumnNullability(typeName string) (string, bool) {
+	text := strings.ToLower(strings.TrimSpace(typeName))
+	base, notNull := strings.CutSuffix(text, " not null")
+	return strings.TrimSpace(base), !notNull
 }
 
 // parseClickZettaType parses the lowercased type text DESC TABLE reports,
@@ -363,12 +367,11 @@ func splitTypeArguments(arguments string) []string {
 	return parts
 }
 
-func (c *connectionImpl) getColumns(ctx context.Context, schema string, table string, columnFilter *string) ([]driverbase.ColumnInfo, error) {
-	query := "DESC TABLE " + quoteIdentifier(schema) + "." + quoteIdentifier(table)
-	reader, err := queryArrowStreamRetryDuplicate(ctx, c.conn, query, nil)
+func (c *connectionImpl) getColumns(ctx context.Context, qualifiedTable string, columnFilter *string) ([]driverbase.ColumnInfo, error) {
+	reader, err := queryArrowStreamRetryDuplicate(ctx, c.conn, "DESC TABLE "+qualifiedTable, nil)
 	if err != nil {
 		if isMissingTableError(err) {
-			return nil, adbc.Error{Code: adbc.StatusNotFound, Msg: fmt.Sprintf("table not found: %s.%s", schema, table)}
+			return nil, adbc.Error{Code: adbc.StatusNotFound, Msg: "table not found: " + qualifiedTable}
 		}
 		return nil, metadataError("describe table", err)
 	}
@@ -428,6 +431,15 @@ func appendDescribedColumns(columns []driverbase.ColumnInfo, record arrow.Record
 		if !types.IsNull(row) {
 			typeName := types.Value(row)
 			column.XdbcTypeName = &typeName
+			if text, nullable := splitColumnNullability(typeName); text != "" {
+				if nullable {
+					column.XdbcNullable = driverbase.Nullable(int16(1))
+					column.XdbcIsNullable = driverbase.Nullable("YES")
+				} else {
+					column.XdbcNullable = driverbase.Nullable(int16(0))
+					column.XdbcIsNullable = driverbase.Nullable("NO")
+				}
+			}
 		}
 		if comments != nil && !comments.IsNull(row) && comments.Value(row) != "" {
 			comment := comments.Value(row)
